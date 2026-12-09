@@ -20,7 +20,7 @@ A Python client library for interacting with the Lidl Connect Self-Care portal A
 
 ```python
 # Clone the repository
-git clone https://github.com/MarcUs7i/LidlConnect.git
+git clone https://github.com/hatsuraide/LidlConnect.py.git
 
 # Install dependencies
 pip install -r requirements.txt

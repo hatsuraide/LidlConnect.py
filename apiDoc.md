@@ -1,548 +1,315 @@
 # LidlConnect API Documentation
 
-A Python client library for interacting with the Lidl Connect Self-Care portal API.
+Reference for `LidlConnect.py`, an unofficial Python client for the Lidl Connect Self-Care portal (Austria).
 
 ## Table of Contents
 
 - [Installation](#installation)
 - [Quick Start](#quick-start)
-- [Authentication](#authentication)
-- [Core Client](#core-client)
-- [Usage Data](#usage-data)
-- [User Information](#user-information)
-- [Tariffs](#tariffs)
-- [Invoices and Payments](#invoices-and-payments)
-- [Utility Methods](#utility-methods)
+- [Client](#client)
+- [client.user](#clientuser)
+- [client.usage](#clientusage)
+- [client.tariffs](#clienttariffs)
+- [client.invoices](#clientinvoices)
+- [client.settings](#clientsettings)
+- [client.credit](#clientcredit)
 - [Caching](#caching)
 - [Error Handling](#error-handling)
 
 ## Installation
 
-```python
-# Clone the repository
-git clone https://github.com/hatsuraide/LidlConnect.py.git
-
-# Install dependencies
-pip install -r requirements.txt
+```bash
+pip install LidlConnect.py
 ```
 
-Required dependencies:
-- `requests`
-- `beautifulsoup4`
+The package is imported as `lidlconnect`. Requires Python 3.10+ (dependencies: `requests`, `beautifulsoup4`).
+
+To work on the library itself:
+
+```bash
+git clone https://github.com/hatsuraide/LidlConnect.py.git
+cd LidlConnect.py
+pip install -e .
+```
 
 ## Quick Start
 
 ```python
-from LidlConnect import LidlConnect
+from lidlconnect import LidlConnect
 
-# Initialize with PUK
-client = LidlConnect(identifier="069012345678", puk="12345678")
+with LidlConnect(identifier="069012345678", puk="12345678") as client:
+    print(f"Name: {client.user.name}")
+    print(f"Balance: {client.user.balance}")
 
-# Or initialize with password
-# client = LidlConnect(identifier="069012345678", password="yourPassword")
-
-# Login and initialize connection
-if not client.initialize():
-    print("Failed to initialize client")
-    exit(1)
-
-# Get usage information
-data_info = client.get_remaining_data()
-print(f"Data: {data_info['remaining']}/{data_info['total']} GiB")
-
-# Logout when done
-client.logout()
+    data = client.usage.data
+    print(f"Data: {data['remaining']}/{data['total']} {data['unit']}")
+    print(f"Package valid until: {client.usage.valid_to}")
 ```
 
-## Authentication
+The context manager logs in on entry and logs out on exit.
 
-### LidlConnect(identifier, puk=None, password=None)
+## Client
 
-Initialize the Lidl Connect client.
+### `LidlConnect(identifier, puk=None, password=None)`
 
-**Parameters:**
-- `identifier` (str): Your phone number or customer ID
-- `puk` (str, optional): Your PUK code (required if password not provided)
-- `password` (str, optional): Your password (required if PUK not provided)
+Create a client. Nothing is sent over the network until `initialize()` is called.
 
-**Example:**
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `identifier` | `str` | Your phone number or customer ID |
+| `puk` | `str`, optional | Your PUK code |
+| `password` | `str`, optional | Your account password |
+
+Either `puk` or `password` is required, otherwise `ValueError` is raised. If both are given, the PUK is used.
+
 ```python
-# Using PUK
 client = LidlConnect(identifier="069012345678", puk="12345678")
-
-# Using password
 client = LidlConnect(identifier="069012345678", password="yourPassword")
 ```
 
-### initialize() → bool
+### `initialize() -> LidlConnect`
 
-Initialize the client by logging in, fetching the dashboard, and extracting necessary tokens and IDs.
+Logs in, loads the dashboard and extracts the CSRF token, user ID and endpoint ID. Returns the client itself, so calls can be chained. Raises `AuthError` if login or setup fails.
 
-**Returns:**
-- `bool`: True if initialization successful, False otherwise
-
-**Example:**
 ```python
-if not client.initialize():
-    print("Failed to initialize client")
-    exit(1)
+client = LidlConnect("069012345678", puk="12345678").initialize()
 ```
 
-### login() → bool
+### `logout() -> None`
 
-Log in to Lidl Connect using the provided credentials.
+Logs out and clears the session. It does nothing if the client is not initialized.
 
-**Returns:**
-- `bool`: True if login successful, False otherwise
+### Context manager
 
-**Example:**
+`with LidlConnect(...) as client:` calls `initialize()` on entry and `logout()` on exit.
+
+### Automatic cleanup
+
+The client registers an `atexit` hook and `SIGINT`/`SIGTERM` handlers that log out when the program exits or is killed. Registering the signal handlers means a client can only be created from the main thread.
+
+### Properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `logged_in` | `bool` | `True` once `initialize()` has succeeded and until `logout()` |
+| `user_id` | `Optional[int]` | User ID from the dashboard |
+| `endpoint_id` | `Optional[int]` | Endpoint (SIM) ID from the dashboard |
+| `csrf_token` | `Optional[str]` | CSRF token used for API requests |
+
+The client uses the first endpoint of the first account.
+
+### Sub-clients
+
+The API is split into namespaces, which are available after `initialize()`:
+
+`client.user`, `client.usage`, `client.tariffs`, `client.invoices`, `client.settings`, `client.credit`
+
+Using any of them before `initialize()` raises `NotInitializedError`.
+
+## client.user
+
+Account and SIM information. All values come from one cached request.
+
+### `get() -> dict`
+
+Raw user data (`/customer/dashboard/login-check`). Cached for 30 seconds.
+
+### Properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `name` | `Optional[str]` | Account holder's name |
+| `phone_number` | `Optional[str]` | Phone number as returned by the API, e.g. `4369012345678` |
+| `balance` | `Optional[float]` | Account balance |
+| `bonus_balance` | `Optional[float]` | Bonus balance |
+| `status` | `Optional[str]` | Endpoint status, e.g. `ACTIVE` |
+| `has_password` | `bool` | Whether a password is set |
+| `birth_date` | `Optional[str]` | Birth date |
+| `customer_type` | `Optional[str]` | Customer type |
+| `customer_language` | `Optional[str]` | Language preference |
+| `activation_date` | `Optional[str]` | Activation date of the endpoint |
+| `deactivation_date` | `Optional[str]` | Deactivation date of the endpoint |
+| `imsi` | `Optional[str]` | IMSI of the SIM |
+| `iccid` | `Optional[str]` | ICCID of the SIM |
+| `is_esim` | `bool` | Whether the SIM is an eSIM |
+| `notification_settings` | `Optional[dict]` | Notification preferences |
+| `topup_settings` | `Optional[dict]` | Auto top-up settings |
+
 ```python
-success = client.login()
+print(client.user.name, client.user.balance, client.user.is_esim)
 ```
 
-### logout() → bool
+## client.usage
 
-Log out from Lidl Connect, clearing the session.
+Data and minute counters for the current tariff package.
 
-**Returns:**
-- `bool`: True if logout successful, False otherwise
+### `get() -> dict`
 
-**Example:**
+Raw usage data (`/customer/usage/`). Cached for 30 seconds.
+
+### Counters
+
+Each counter returns `{"remaining", "total", "used", "unit"}`. If the counter does not exist, all numbers are `0` and `unit` is `""`.
+
+| Property | Description |
+| --- | --- |
+| `data` | Domestic data |
+| `eu_data` | EU roaming data |
+| `minutes` | Voice and SMS |
+| `international_minutes` | International voice and SMS |
+
 ```python
-client.logout()
+eu = client.usage.eu_data
+print(f"EU data: {eu['remaining']}/{eu['total']} {eu['unit']}")
 ```
 
-## Core Client
+### Tariff package
 
-The client automatically handles session management and token extraction, it tries to log out when the program is about to exit or to get killed.
+| Property | Type | Description |
+| --- | --- | --- |
+| `tariff_name` | `Optional[str]` | Name of the active tariff package |
+| `valid_from` | `Optional[str]` | Start of the package |
+| `valid_to` | `Optional[str]` | End of the package |
+| `next_renewal` | `Optional[str]` | Next renewal (prolongation) date |
+| `gross_price` | `Optional[float]` | Gross price of the package |
+| `download_speed` | `Optional[int]` | Download speed limit in bytes per second |
+| `upload_speed` | `Optional[int]` | Upload speed limit in bytes per second |
+| `queued` | `list[dict]` | Packages queued for activation |
 
-**Properties:**
-- `identifier` (str): The phone number or customer ID
-- `user_id` (int): The user ID extracted from the dashboard
-- `endpoint_id` (int): The endpoint ID extracted from the dashboard
-- `logged_in` (bool): Whether the client is currently logged in
-- `csrf_token` (str): The CSRF token for API requests
+## client.tariffs
 
-## Usage Data
+Tariffs and add-on packages.
 
-Methods for getting and displaying usage data.
+| Method | Returns | Description |
+| --- | --- | --- |
+| `get_available()` | `list[dict]` | All tariffs from the catalog (names, descriptions, pricing). Cached 60 s |
+| `get_switchable()` | `list[dict]` | Tariffs you can switch to at the next billing cycle. Cached 30 s |
+| `get_purchasable()` | `list[dict]` | Add-on packages you can buy right now. Cached 30 s |
+| `get_balance()` | `dict` | `{"balance", "bonusBalance"}` |
+| `switch(item_id)` | `bool` | Schedule a tariff switch for the next billing cycle |
+| `buy(item_id)` | `bool` | Buy an add-on package immediately |
 
-### get_usage_data() → Dict[str, Any]
+`switch` and `buy` return `True` on success and raise `APIError` otherwise. **`buy` spends real money**, so check `get_purchasable()` first.
 
-Get raw usage data for the current account.
-
-**Returns:**
-- `Dict[str, Any]`: Usage data including instanceGroups with counters
-
-**Cache TTL:** 5 seconds
-
-**Example:**
 ```python
-usage_data = client.get_usage_data()
+for pkg in client.tariffs.get_purchasable():
+    print(pkg)
 ```
 
-### print_usage_summary(data=None) → None
+## client.invoices
 
-Pretty-print usage summary data.
+Payment and call history.
 
-**Parameters:**
-- `data` (Dict[str, Any], optional): Optional usage data. If None, will fetch new data
+| Method | Returns | Description |
+| --- | --- | --- |
+| `get_invoices()` | `list[dict]` | Card and banking top-ups. Cached 60 s |
+| `get_vouchers()` | `list[dict]` | Consumed scratch-card vouchers. Cached 60 s |
+| `get_calls(page=1, size=50)` | `dict` | Itemised call, SMS and data events: `{"events", "count", "filtered"}` |
+| `get_config()` | `dict` | Invoice display config (months shown, available list types) |
+| `get_timeline()` | `dict` | Combined timeline of all usage events. Cached 120 s |
+| `download_calls()` | `bytes` | The call list as a file (PDF or CSV, depending on the server) |
+| `total_spent()` | `float` | Sum of all invoices and vouchers, in euros |
+| `last_payment_date` | `Optional[str]` | Date of the latest invoice or voucher (property) |
 
-**Example:**
 ```python
-client.print_usage_summary()
+print(f"Total spent: €{client.invoices.total_spent():.2f}")
+print(f"Last payment: {client.invoices.last_payment_date}")
+
+with open("calls.pdf", "wb") as f:
+    f.write(client.invoices.download_calls())
 ```
 
-### get_remaining_data() → Dict[str, float]
+`download_calls()` raises `requests.HTTPError` rather than `APIError` when the request fails.
 
-Get remaining data balance (in GiB).
+## client.settings
 
-**Returns:**
-- `Dict[str, float]`: Dictionary with keys "remaining", "total", and "used" in GiB
+Service, top-up, notification and privacy settings.
 
-**Example:**
+### Reading
+
+| Method | Returns | Description |
+| --- | --- | --- |
+| `get_services()` | `list[dict]` | Service settings grouped by category (voicemail, calls/SMS, data, roaming). Cached 60 s |
+| `get_topup()` | `dict` | Auto top-up settings. Cached 30 s |
+| `get_consents()` | `dict` | Marketing consent settings. Cached 300 s |
+| `get_egn()` | `dict` | Number masking: `{"maskPremiumNumbers", "maskNonPremiumNumbers"}`. Cached 300 s |
+
+### Writing
+
+All of these return `True` on success and raise `APIError` otherwise.
+
+| Method | Description |
+| --- | --- |
+| `update_service(service_id, active)` | Turn a service on or off by ID, e.g. `"VOICEMAIL"` or `"VOICE_ROAMING"` |
+| `update_topup(settings)` | Update auto top-up. `settings` is a dict with keys such as `enableThresholdTopup`, `thresholdTopupThreshold`, `thresholdTopupAmount`, `enablePriceBasedTopup` |
+| `update_notifications(email_enabled, sms_enabled)` | Choose the notification channels |
+| `update_egn(mask_premium, mask_non_premium)` | Update number masking |
+| `update_consents(consents)` | Update the consent list (`list[dict]`) |
+
+`update_service` looks up the full setting in `get_services()` first, so the server receives the right type and keys.
+
 ```python
-data_info = client.get_remaining_data()
-print(f"Data: {data_info['remaining']}/{data_info['total']} GiB")
+client.settings.update_service("VOICE_ROAMING", active=False)
+client.settings.update_notifications(email_enabled=True, sms_enabled=False)
 ```
 
-### get_remaining_eu_data() → Dict[str, float]
+## client.credit
 
-Get remaining EU data balance (in GiB).
+Topping up credit.
 
-**Returns:**
-- `Dict[str, float]`: Dictionary with keys "remaining", "total", and "used" in GiB
+| Method | Returns | Description |
+| --- | --- | --- |
+| `topup(code)` | `bool` | Redeem a scratch-card voucher code. Raises `APIError` on failure |
+| `get_balance()` | `dict` | `{"balance", "bonusBalance"}` |
+| `get_payment_channels(phone_number=None)` | `list[dict]` | Available payment channels. `phone_number` defaults to the logged-in account, in API format (`4369012345678`) |
 
-**Example:**
 ```python
-eu_data_info = client.get_remaining_eu_data()
-print(f"EU Data: {eu_data_info['remaining']}/{eu_data_info['total']} GiB")
+client.credit.topup("1234567890123456")
+print(client.credit.get_balance())
 ```
 
-### get_remaining_minutes() → Dict[str, float]
-
-Get remaining voice minutes.
-
-**Returns:**
-- `Dict[str, float]`: Dictionary with keys "remaining", "total", and "used" in minutes
-
-**Example:**
-```python
-minutes_info = client.get_remaining_minutes()
-print(f"Minutes: {minutes_info['remaining']}/{minutes_info['total']} minutes")
-```
-
-### tariff_package_valid_from → Optional[str]
-
-Get the start date of the current tariff package.
-
-**Returns:**
-- `str`: ISO formatted date string or None if not available
-
-**Example:**
-```python
-print(f"Package valid from: {client.tariff_package_valid_from}")
-```
-
-### tariff_package_valid_to → Optional[str]
-
-Get the end date of the current tariff package.
-
-**Returns:**
-- `str`: ISO formatted date string or None if not available
-
-**Example:**
-```python
-print(f"Package valid to: {client.tariff_package_valid_to}")
-```
-
-### tariff_package_details → Optional[Dict[str, Any]]
-
-Get detailed information about the current tariff package.
-
-**Returns:**
-- `Dict[str, Any]`: Dictionary containing name, category, validFrom, validTo and counter details or None if not available
-
-**Example:**
-```python
-details = client.tariff_package_details
-if details:
-    print(f"Package name: {details['name']}")
-    print(f"Valid from: {details['validFrom']} to {details['validTo']}")
-```
-
-## User Information
-
-Methods for retrieving user account information.
-
-### _get_user_data() → Dict[str, Any]
-
-Get user data from the server. This is an internal method used by the properties below.
-
-**Returns:**
-- `Dict[str, Any]`: User data including name, type, accounts, etc.
-
-**Cache TTL:** 30 seconds
-
-### user_name → Optional[str]
-
-Get user's name.
-
-**Returns:**
-- `str`: User's name or None if not available
-
-**Example:**
-```python
-print(f"User name: {client.user_name}")
-```
-
-### phone_number → Optional[str]
-
-Get user's phone number.
-
-**Returns:**
-- `str`: User's phone number or None if not available
-
-**Example:**
-```python
-print(f"Phone number: {client.phone_number}")
-```
-
-### user_type → Optional[str]
-
-Get user's type (e.g., 'CUSTOMER').
-
-**Returns:**
-- `str`: User type or None if not available
-
-**Example:**
-```python
-print(f"User type: {client.user_type}")
-```
-
-### has_password → bool
-
-Check if user has set a password.
-
-**Returns:**
-- `bool`: True if the user has a password, False otherwise
-
-**Example:**
-```python
-if client.has_password:
-    print("User has a password set")
-```
-
-### birth_date → Optional[str]
-
-Get user's birth date.
-
-**Returns:**
-- `str`: Birth date or None if not available
-
-**Example:**
-```python
-print(f"Birth date: {client.birth_date}")
-```
-
-### status → Optional[str]
-
-Get endpoint status (e.g., 'ACTIVE').
-
-**Returns:**
-- `str`: Endpoint status or None if not available
-
-**Example:**
-```python
-print(f"Status: {client.status}")
-```
-
-### customer_type → Optional[str]
-
-Get customer type (e.g., 'ANONYM').
-
-**Returns:**
-- `str`: Customer type or None if not available
-
-**Example:**
-```python
-print(f"Customer type: {client.customer_type}")
-```
-
-### customer_language → Optional[str]
-
-Get customer language preference.
-
-**Returns:**
-- `str`: Customer language or None if not available
-
-**Example:**
-```python
-print(f"Language: {client.customer_language}")
-```
-
-### balance → Optional[float]
-
-Get account balance.
-
-**Returns:**
-- `float`: Account balance or None if not available
-
-**Example:**
-```python
-print(f"Balance: €{client.balance if client.balance is not None else 'N/A'}")
-```
-
-### activation_date → Optional[str]
-
-Get activation date.
-
-**Returns:**
-- `str`: ISO formatted activation date or None if not available
-
-**Example:**
-```python
-print(f"Activation date: {client.activation_date}")
-```
-
-### deactivation_date → Optional[str]
-
-Get deactivation date.
-
-**Returns:**
-- `str`: ISO formatted deactivation date or None if not available
-
-**Example:**
-```python
-print(f"Deactivation date: {client.deactivation_date}")
-```
-
-## Tariffs
-
-Methods for retrieving and displaying available tariffs.
-
-### get_tariffs() → List[Dict[str, Any]]
-
-Get all available tariffs for the current account.
-
-**Returns:**
-- `List[Dict[str, Any]]`: List of tariff objects with relevant information
-
-**Cache TTL:** 60 seconds
-
-**Example:**
-```python
-tariffs = client.get_tariffs()
-```
-
-### print_tariffs() → None
-
-Pretty-print available tariffs.
-
-**Example:**
-```python
-client.print_tariffs()
-```
-
-The output includes:
-- Tariff name (German name if available)
-- Tariff ID
-- Details (cleaned from HTML, can look terrible)
-- Featured status
-- Visibility status
-
-## Invoices and Payments
-
-Methods for getting and displaying invoice and voucher history.
-
-### get_invoices() → List[Dict[str, Any]]
-
-Get list of invoices for the current account.
-
-**Returns:**
-- `List[Dict[str, Any]]`: List of invoice objects with transaction details
-
-**Cache TTL:** 30 seconds
-
-**Example:**
-```python
-invoices = client.get_invoices()
-```
-
-### get_vouchers() → List[Dict[str, Any]]
-
-Get list of consumed vouchers for the current account.
-
-**Returns:**
-- `List[Dict[str, Any]]`: List of voucher objects with transaction details
-
-**Cache TTL:** 30 seconds
-
-**Example:**
-```python
-vouchers = client.get_vouchers()
-```
-
-### print_invoices() → None
-
-Pretty-print invoice and voucher history.
-
-**Example:**
-```python
-client.print_invoices()
-```
-
-The output includes:
-- Transaction details for invoices (ID, date, amount, payment method)
-- Voucher details (ID, serial, value, consumption date)
-
-### get_total_spent() → float
-
-Calculate the total amount spent across all invoices and vouchers.
-
-**Returns:**
-- `float`: Total amount in euros
-
-**Example:**
-```python
-total = client.get_total_spent()
-print(f"Total spent: €{total:.2f}")
-```
-
-### last_payment_date → Optional[str]
-
-Get the date of the most recent payment from either invoices or vouchers.
-
-**Returns:**
-- `str`: ISO formatted date string or None if no payments
-
-**Example:**
-```python
-print(f"Last payment date: {client.last_payment_date}")
-```
-
-## Utility Methods
-
-General API utilities for Lidl Connect.
-
-### make_api_request(url, data=None, method="POST") → Union[Dict[str, Any], str]
-
-Make a generic API request to Lidl Connect.
-
-**Parameters:**
-- `url` (str): API endpoint to call
-- `data` (Dict, optional): Payload to send
-- `method` (str, optional): HTTP method (default: "POST")
-
-**Returns:**
-- `Dict[str, Any]` or `str`: API response (JSON parsed if Content-Type is application/json)
-
-**Example:**
-```python
-response = client.make_api_request(
-    "https://selfcare.lidl-connect.at/customer/some-endpoint", 
-    data={"key": "value"}
-)
-```
+`topup` does not clear the cache, so `client.user.balance` can show the old value for up to 30 seconds afterwards. `client.credit.get_balance()` always fetches fresh.
 
 ## Caching
 
-The library has a time-based cache for API requests to reduce load and improve performance.
+Read methods are cached per client instance for a short time, to avoid repeated requests.
 
-Key caching parameters:
-- Usage data: 5 seconds TTL
-- User data: 30 seconds TTL
-- Invoices and vouchers: 30 seconds TTL
-- Tariffs: 60 seconds TTL
+| Data | TTL |
+| --- | --- |
+| `user.get()`, `usage.get()` | 30 s |
+| `tariffs.get_available()` | 60 s |
+| `tariffs.get_switchable()`, `tariffs.get_purchasable()` | 30 s |
+| `invoices.get_invoices()`, `invoices.get_vouchers()` | 60 s |
+| `invoices.get_timeline()` | 120 s |
+| `settings.get_services()` | 60 s |
+| `settings.get_topup()` | 30 s |
+| `settings.get_consents()`, `settings.get_egn()` | 300 s |
 
-The cache is implemented using the `ttl_cache` decorator in helpers.py.
-The user data cache is cleared automatically when a credit top-up occurs.
+The `update_*` methods in `client.settings` clear the cache of the matching `get_*` method. Calls such as `get_calls()` and `get_balance()` are never cached.
 
 ## Error Handling
 
-Most methods raise `ValueError` exceptions when:
-- Not logged in or missing CSRF token
-- API requests fail
-- Required data is missing
+All exceptions inherit from `LidlConnectError` and can be imported from `lidlconnect`.
 
-All public properties safely handle exceptions internally and return None when errors occur, ensuring your application doesn't crash.
+| Exception | Raised when |
+| --- | --- |
+| `LidlConnectError` | Base class for everything below |
+| `AuthError` | Login failed, or the dashboard could not be read during `initialize()` |
+| `APIError` | The server returned an error status. Has `status_code`, and the message contains the response body |
+| `NotInitializedError` | A sub-client was used before `initialize()` |
 
-Example of error handling:
+A missing `puk`/`password` raises a plain `ValueError` from the constructor.
 
 ```python
+from lidlconnect import LidlConnect, AuthError, APIError
+
 try:
-    client = LidlConnect(identifier="069012345678", puk="12345678")
-    if not client.initialize():
-        print("Failed to initialize client")
-        exit(1)
-        
-    # Your code here
-    
-except ValueError as e:
-    print(f"API error: {e}")
-except Exception as e:
-    print(f"Unexpected error: {e}")
-finally:
-    if hasattr(client, 'logout') and client.logged_in:
-        client.logout()
+    with LidlConnect(identifier="069012345678", puk="12345678") as client:
+        print(client.user.balance)
+except AuthError as e:
+    print(f"Login failed: {e}")
+except APIError as e:
+    print(f"API error {e.status_code}: {e}")
 ```
+
+Properties such as `client.user.name` return `None` when the data is missing. They still raise `APIError` or `NotInitializedError` if the underlying request fails.
